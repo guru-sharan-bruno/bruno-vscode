@@ -1,0 +1,65 @@
+name: Linux Tests
+
+on:
+  workflow_dispatch:
+  # remove push while raising the PR
+  push:
+    branches: E2E-tests-checks-CI
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e-test:
+    name: Playwright E2E Tests (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build extension and webview
+        run: npm run build
+
+      # VS Code is an Electron app: it needs these libraries, and Xvfb gives it a virtual display.
+      - name: Install VS Code system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb libnss3 libgtk-3-0 libxss1 libgbm1 libasound2t64
+
+      # Started once up front so parallel workers don't each try to start it.
+      - name: Start Keycloak
+        run: |
+          npm run test:keycloak:up
+
+      - name: Run E2E Tests
+        run: xvfb-run -a npm run test:e2e
+
+      - name: Stop Keycloak
+        if: always()
+        run: |
+          npm run test:keycloak:down
+
+      - name: Upload Playwright report
+        uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: playwright-report-linux
+          path: playwright-report/
+          retention-days: 30
